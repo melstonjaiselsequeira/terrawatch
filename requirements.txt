@@ -1,4 +1,4 @@
 fastapi
 python-multipart
-opencv-python-headless
+pillow
 numpy
