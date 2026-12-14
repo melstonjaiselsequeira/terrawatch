@@ -482,12 +482,14 @@ async def analyze(
         "regions": regions,
         "warnings": warnings,
         "interpretation": "Candidate vegetation loss only. RGB screenshots cannot confirm deforestation or real-world area.",
-        "limitations": [
-            "The site polygon is approximate and tied to the original screenshot framing.",
-            "Excess green is an RGB proxy, not NDVI or a trained classifier.",
-            "Image dates may differ in lighting, season, atmosphere, and processing.",
-            "The changed percentage is a pixel ratio, not real-world land area.",
-        ],
+        "limitations": (
+            (["The site polygon is approximate and tied to the original screenshot framing."] if use_site_polygon else [])
+            + [
+                "Excess green is an RGB proxy, not NDVI or a trained classifier.",
+                "Image dates may differ in lighting, season, atmosphere, and processing.",
+                "The changed percentage is a pixel ratio, not real-world land area.",
+            ]
+        ),
     }
 
     return JSONResponse({

@@ -93,6 +93,137 @@ function ImageDrop({ label, file, setFile, onInvalidFile, hint }) {
   </div>;
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildReadableReportHtml(result) {
+  const r = result.report;
+  const res = r.results || {};
+  const align = r.alignment || {};
+  const diag = align.diagnostics || {};
+  const analysis = r.analysis || {};
+  const generated = r.generated_at ? new Date(r.generated_at).toLocaleString() : new Date().toLocaleString();
+  const regions = Array.isArray(r.regions) ? r.regions : [];
+  const warnings = Array.isArray(r.warnings) ? r.warnings : [];
+  const limitations = Array.isArray(r.limitations) ? r.limitations : [];
+
+  const regionRows = regions.length
+    ? regions.map((reg) => `
+        <tr>
+          <td><strong>Region ${String(reg.id).padStart(2, '0')}</strong></td>
+          <td>(${reg.x}, ${reg.y})</td>
+          <td>${reg.width} &times; ${reg.height} px</td>
+          <td>${Number(reg.pixels || 0).toLocaleString()} px&sup2;</td>
+          <td>${reg.relative_size_pct}%</td>
+        </tr>`).join('')
+    : `<tr><td colspan="5" class="muted">No significant change regions detected.</td></tr>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TerraWatch AI — Change Detection Report</title>
+  <style>
+    *{box-sizing:border-box}
+    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#142030;background:#f5f7fa;margin:0;padding:32px 20px;line-height:1.55}
+    .page{max-width:960px;margin:0 auto;background:#fff;border:1px solid #dde4ee;border-radius:12px;padding:32px;box-shadow:0 4px 20px rgba(15,23,42,.05)}
+    .header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #e5ebf3;padding-bottom:18px;margin-bottom:24px}
+    .kicker{font-size:11px;font-weight:700;letter-spacing:1.2px;color:#3f7a20;text-transform:uppercase}
+    h1{margin:6px 0 4px;font-size:26px;color:#0b1726}
+    .meta{font-size:13px;color:#52657a}
+    .print-btn{background:#0b1726;color:#fff;border:0;border-radius:7px;padding:10px 16px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+    .print-btn:hover{background:#1b314d}
+    .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px}
+    .card{border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:14px}
+    .card-label{font-size:11px;font-weight:700;letter-spacing:.8px;color:#64748b;text-transform:uppercase}
+    .card-val{font-size:22px;font-weight:700;color:#0f172a;margin:6px 0 2px}
+    .card-sub{font-size:12px;color:#64748b}
+    .banner{padding:12px 14px;border-radius:8px;margin-bottom:20px;font-size:13px;border:1px solid #d7e7c5;background:#f3faeb;color:#274d14}
+    .banner.warn{border-color:#f0c36d;background:#fff8e6;color:#7a4f01}
+    h2{font-size:16px;margin:26px 0 12px;color:#0b1726;border-bottom:1px solid #edf2f7;padding-bottom:6px}
+    .gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+    .shot{border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;background:#0b1523}
+    .shot img{display:block;width:100%;height:240px;object-fit:contain;background:#07111f}
+    .shot figcaption{padding:8px 12px;font-size:12px;font-weight:600;color:#334155;background:#f8fafc;border-top:1px solid #e2e8f0}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #e2e8f0}
+    th{background:#f8fafc;color:#475569;font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+    .muted{color:#64748b;text-align:center}
+    ul{margin:8px 0 0;padding-left:20px;font-size:13px;color:#334155}
+    li{margin:5px 0}
+    .details{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 20px;font-size:13px;color:#334155}
+    .footer{margin-top:28px;padding-top:14px;border-top:1px solid #e5ebf3;font-size:12px;color:#64748b;display:flex;justify-content:space-between}
+    @media(max-width:700px){.stats,.gallery,.details{grid-template-columns:1fr}.header{flex-direction:column}}
+    @media print{body{background:#fff;padding:0}.page{border:0;box-shadow:none;padding:0}.print-btn{display:none}}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="header">
+      <div>
+        <div class="kicker">TerraWatch AI &middot; Satellite Change Detection Report</div>
+        <h1>Change Analysis Summary</h1>
+        <div class="meta">Generated: ${escapeHtml(generated)} &middot; Before: <strong>${escapeHtml(r.before_filename)}</strong> &middot; After: <strong>${escapeHtml(r.after_filename)}</strong></div>
+      </div>
+      <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+    </div>
+
+    <div class="banner ${align.succeeded ? '' : 'warn'}">
+      <strong>Status:</strong> ${align.succeeded ? 'Alignment succeeded' : 'Alignment failed (change score suppressed)'} &mdash;
+      <strong>Assessment:</strong> ${escapeHtml(res.change_level || 'Unavailable')}
+    </div>
+
+    <div class="stats">
+      <div class="card"><div class="card-label">Flagged Area</div><div class="card-val">${escapeHtml(res.changed_area_percentage)}%</div><div class="card-sub">${escapeHtml(res.change_level)}</div></div>
+      <div class="card"><div class="card-label">Changed Pixels</div><div class="card-val">${Number(res.changed_pixel_count || 0).toLocaleString()}</div><div class="card-sub">Out of ${Number(res.analysis_area_pixels || 0).toLocaleString()} analyzed</div></div>
+      <div class="card"><div class="card-label">Detected Regions</div><div class="card-val">${escapeHtml(res.detected_regions)}</div><div class="card-sub">Connected candidate areas</div></div>
+      <div class="card"><div class="card-label">Canvas Resolution</div><div class="card-val">${escapeHtml(r.image_dimensions?.width)} &times; ${escapeHtml(r.image_dimensions?.height)}</div><div class="card-sub">Normalized pixels</div></div>
+    </div>
+
+    <h2>Visual Comparison</h2>
+    <div class="gallery">
+      <figure class="shot"><img src="${result.overlay}" alt="Change overlay" /><figcaption>Change Overlay (highlighted in red)</figcaption></figure>
+      <figure class="shot"><img src="${result.mask}" alt="Binary change mask" /><figcaption>Binary Change Mask</figcaption></figure>
+      <figure class="shot"><img src="${result.before_preview}" alt="Before image" /><figcaption>Before Image (${escapeHtml(r.before_filename)})</figcaption></figure>
+      <figure class="shot"><img src="${result.after_preview}" alt="After image" /><figcaption>After Image (${escapeHtml(r.after_filename)})</figcaption></figure>
+    </div>
+
+    <h2>Detected Regions (${regions.length})</h2>
+    <table>
+      <thead><tr><th>Region</th><th>Position (x, y)</th><th>Bounding Box</th><th>Area</th><th>Share of Analyzed Area</th></tr></thead>
+      <tbody>${regionRows}</tbody>
+    </table>
+
+    <h2>Analysis Details</h2>
+    <div class="details">
+      <div><strong>Method:</strong> ${escapeHtml(analysis.method)}</div>
+      <div><strong>Coverage:</strong> Full overlapping image area</div>
+      <div><strong>Alignment Overlap:</strong> ${diag.overlap_ratio != null ? `${(diag.overlap_ratio * 100).toFixed(1)}%` : 'N/A'}</div>
+      <div><strong>Alignment Similarity:</strong> ${diag.correlation != null ? diag.correlation : 'N/A'}</div>
+      <div><strong>Min Before ExG / Drop:</strong> ${escapeHtml(analysis.minimum_before_exg)} / ${escapeHtml(analysis.minimum_exg_drop)}</div>
+      <div><strong>Min Region Area:</strong> ${Number(analysis.minimum_region_pixels || 0).toLocaleString()} px</div>
+    </div>
+
+    <h2>Interpretation &amp; Warnings</h2>
+    <p style="font-size:13px;color:#334155;margin:0 0 8px"><strong>Interpretation:</strong> ${escapeHtml(r.interpretation)}</p>
+    <ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>
+
+    <h2>Limitations</h2>
+    <ul>${limitations.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>
+
+    <div class="footer"><span>TerraWatch AI &middot; Earth Observation Prototype</span><span>Not for operational or legal decisions</span></div>
+  </div>
+</body>
+</html>`;
+}
+
 export default function App() {
   const [before, setBefore] = useState(null);
   const [after, setAfter] = useState(null);
@@ -103,7 +234,6 @@ export default function App() {
   const [health, setHealth] = useState('checking');
   const [tab, setTab] = useState('detect');
   const [history, setHistory] = useState([]);
-  const [useSitePolygon, setUseSitePolygon] = useState(false);
 
   useEffect(() => {
     fetch(`${API}/health`).then(r => r.ok ? setHealth('online') : setHealth('offline')).catch(() => setHealth('offline'));
@@ -112,9 +242,10 @@ export default function App() {
   const canAnalyze = before && after && !busy;
   const downloadReport = () => {
     if (!result?.report) return;
-    const blob = new Blob([JSON.stringify(result.report, null, 2)], { type: 'application/json' });
+    const html = buildReadableReportHtml(result);
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = 'terrawatch-change-report.json'; a.click();
+    const a = document.createElement('a'); a.href = url; a.download = 'terrawatch-change-report.html'; a.click();
     URL.revokeObjectURL(url);
   };
   const analyze = async () => {
@@ -127,7 +258,6 @@ export default function App() {
       const form = new FormData();
       form.append('before', beforeFile);
       form.append('after', afterFile);
-      form.append('use_site_polygon', String(useSitePolygon));
       const res = await fetch(`${API}/analyze`, { method: 'POST', body: form });
       const raw = await res.text();
       let data = null;
@@ -201,13 +331,7 @@ export default function App() {
             <ImageDrop label="02 AFTER IMAGE" file={after} setFile={setAfter} onInvalidFile={setError} hint="Later capture · T2"/>
           </section>
           <div className="action-row">
-            <div className="action-meta">
-              <div className="hint"><span className="hint-dot"></span> Best results with similar framing, scale, and lighting.</div>
-              <label className="polygon-toggle">
-                <input type="checkbox" checked={useSitePolygon} onChange={e => setUseSitePolygon(e.target.checked)} />
-                <span>Restrict to preset site polygon</span>
-              </label>
-            </div>
+            <div className="hint"><span className="hint-dot"></span> Best results with similar framing, scale, and lighting.</div>
             <button className="primary-button" disabled={!canAnalyze} onClick={analyze}>{busy ? <><LoaderCircle className="spin" size={17}/> Analyzing imagery…</> : <><ScanSearch size={17}/> Detect changes <ArrowRight size={16}/></>}</button>
           </div>
           {error && <div className="error-banner"><AlertTriangle size={18}/><span>{error}</span></div>}
@@ -232,7 +356,7 @@ export default function App() {
                 <div className="caution"><AlertTriangle size={15}/><span>{stats.warnings?.length ? stats.warnings.join(' ') : 'Visual differences can be caused by shadows, clouds, seasonality, or image misalignment. Review before drawing conclusions.'}</span></div>
               </div>
             </div>
-            <div className="report-strip"><div className="report-icon"><FileDown size={20}/></div><div><b>Your analysis report is ready</b><p>Includes metrics, region coordinates, method, and limitations.</p></div><button className="secondary-button" onClick={downloadReport}>Download JSON <FileDown size={15}/></button></div>
+            <div className="report-strip"><div className="report-icon"><FileDown size={20}/></div><div><b>Your analysis report is ready</b><p>Includes visual comparison images, metrics, region table, and limitations (printable to PDF).</p></div><button className="secondary-button" onClick={downloadReport}>Download Report <FileDown size={15}/></button></div>
           </section>}
 
           {!result && <section className="empty-state"><div className="empty-icon"><ImageIcon size={22}/></div><div><b>Your analysis workspace is ready</b><p>Upload both images to reveal detected changes, region metrics, and your exportable report.</p></div><div className="empty-status"><span></span> READY</div></section>}
