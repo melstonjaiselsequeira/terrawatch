@@ -1,12 +1,11 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException, Body
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 import cv2
 import numpy as np
 import base64
 import os
 from datetime import datetime, timezone
-from report_pdf import build_report_pdf, report_filename
 
 app = FastAPI(
     title="TerraWatch AI",
@@ -29,11 +28,10 @@ if frontend_url:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_origin_regex=r"https://[a-zA-Z0-9-]+(?:-[a-zA-Z0-9-]+)*\.vercel\.app",
+    allow_origin_regex=r"(https://[a-zA-Z0-9-]+(?:-[a-zA-Z0-9-]+)*\.vercel\.app|http://(localhost|127\.0\.0\.1)(:\d+)?)",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
 )
 
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
@@ -223,7 +221,11 @@ def health():
 
 
 @app.post("/analyze")
-async def analyze(before: UploadFile = File(...), after: UploadFile = File(...)):
+async def analyze(
+    before: UploadFile = File(...),
+    after: UploadFile = File(...),
+    use_site_polygon: bool = Form(False),
+):
     if before.content_type not in ALLOWED_TYPES or after.content_type not in ALLOWED_TYPES:
         raise HTTPException(status_code=400, detail="Upload JPG, PNG, or WEBP images.")
 
@@ -242,14 +244,22 @@ async def analyze(before: UploadFile = File(...), after: UploadFile = File(...))
     before_img = resize_image(before_original, width, height)
     after_img = resize_image(after_original, width, height)
 
-    site_mask = build_site_mask(after_img)
+    site_mask = (
+        build_site_mask(after_img)
+        if use_site_polygon
+        else np.full((height, width), 255, np.uint8)
+    )
     aligned_before, alignment_ok, overlap_mask, alignment_info = align_images(after_img, before_img)
 
     warnings = [
         "This is a heuristic RGB screenshot detector, not a validated satellite land-cover model.",
-        "The site polygon is approximate and only valid for the previously shared screenshot framing.",
         "Google Earth labels, shadows, seasonal changes, and imagery enhancement may cause false detections.",
     ]
+    if use_site_polygon:
+        warnings.insert(
+            1,
+            "The site polygon is approximate and only valid for the previously shared screenshot framing.",
+        )
 
     if not alignment_ok:
         warnings.append("Image alignment failed; change score suppressed.")
@@ -311,8 +321,8 @@ async def analyze(before: UploadFile = File(...), after: UploadFile = File(...))
             "minimum_before_exg": MIN_BEFORE_EXG,
             "minimum_exg_drop": MIN_EXG_DROP,
             "minimum_region_pixels": min_area,
-            "site_polygon_enabled": True,
-            "site_polygon_normalized_points": SITE_POLYGON,
+            "site_polygon_enabled": use_site_polygon,
+            "site_polygon_normalized_points": SITE_POLYGON if use_site_polygon else None,
         },
         "results": {
             "changed_pixel_count": changed_pixels,
@@ -350,38 +360,3 @@ async def analyze(before: UploadFile = File(...), after: UploadFile = File(...))
         "regions": regions,
         "report": report,
     })
-
-
-
-@app.post("/report/pdf")
-def report_pdf(payload: dict = Body(...)):
-    """Render the JSON report returned by /analyze as a downloadable PDF.
-
-    Accepts either the bare ``report`` object, ``{"report": {...}, "overlay": "<data URL>"}``,
-    or ``{"reports": [{...}, ...]}`` for multiple reports in one document.
-    The existing /analyze JSON contract is unchanged.
-    """
-    if isinstance(payload.get("reports"), list):
-        reports = payload["reports"]
-        images = payload.get("images") if isinstance(payload.get("images"), list) else None
-    elif isinstance(payload.get("report"), dict):
-        reports = payload["report"]
-        images = {"overlay": payload.get("overlay")}
-    else:
-        reports, images = payload, None
-
-    report_list = reports if isinstance(reports, list) else [reports]
-    if not report_list or not all(isinstance(r, dict) and r for r in report_list):
-        raise HTTPException(status_code=400, detail="Report data is missing or invalid.")
-
-    try:
-        pdf_bytes = build_report_pdf(reports, images)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Could not generate PDF report: {exc}")
-
-    filename = report_filename(report_list[0])
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
